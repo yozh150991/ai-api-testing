@@ -20,6 +20,8 @@ jobs:
     name: Run Petstore collection
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      html-report: ${{ steps.report.outputs.exists }}
 
     steps:
       - name: Checkout
@@ -30,15 +32,25 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install Newman 6
-        run: npm install --global newman@6
+      - name: Install Newman 6 and htmlextra reporter
+        run: npm install --global newman@6 newman-reporter-htmlextra
 
       - name: Run collection
         run: |
-          mkdir -p results
+          mkdir -p results reports
           newman run collections/petstore-collection.json \
-            --reporters cli,json \
-            --reporter-json-export results/newman-report.json
+            --reporters cli,json,htmlextra \
+            --reporter-json-export results/newman-report.json \
+            --reporter-htmlextra-export reports/index.html \
+            --reporter-htmlextra-title "Petstore API regression — run ${{ github.run_number }}" \
+            --reporter-htmlextra-browserTitle "Petstore API regression"
+
+      # Everything below runs even when assertions fail, so a red run still has its reports.
+      - name: Check HTML report exists
+        id: report
+        if: always()
+        run: |
+          if [ -s reports/index.html ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
 
       - name: Upload JSON report
         if: always()
@@ -48,3 +60,40 @@ jobs:
           path: results/newman-report.json
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newman-html-report
+          path: reports/index.html
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Prepare GitHub Pages artifact
+        if: always() && github.ref == 'refs/heads/main' && steps.report.outputs.exists == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: reports
+
+  publish-report:
+    name: Publish HTML report to GitHub Pages
+    needs: newman
+    # Publish on main even when the newman job is red because of failed assertions.
+    if: always() && github.ref == 'refs/heads/main' && needs.newman.outputs.html-report == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
