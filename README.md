@@ -55,7 +55,7 @@ npx newman run collections/petstore-collection.json
 npx -p newman -p newman-reporter-htmlextra newman run collections/petstore-collection.json \
   -r cli,junit,htmlextra \
   --reporter-junit-export results/junit.xml \
-  --reporter-htmlextra-export reports/petstore-report.html
+  --reporter-htmlextra-export reports/index.html
 ```
 
 Інший стенд:
@@ -64,9 +64,34 @@ npx -p newman -p newman-reporter-htmlextra newman run collections/petstore-colle
 npx newman run collections/petstore-collection.json --env-var baseUrl=https://my-env/api/v3
 ```
 
+## CI: GitHub Actions
+
+Workflow `.github/workflows/newman.yml` — **API regression (Newman)**.
+
+**Коли запускається:**
+- push у `main`, якщо змінилися `collections/**` або сам workflow;
+- вручну: Actions → API regression (Newman) → **Run workflow**.
+
+**Що робить:** Node 20, `newman@6` + `newman-reporter-htmlextra`, репортери `cli`, `json`, `htmlextra`.
+
+**Де шукати результати:**
+
+| Що | Де |
+|---|---|
+| Лог Newman | лог job «Run Petstore collection», крок «Run collection» |
+| JSON-звіт | артефакт `newman-report` (`newman-report.json`) |
+| HTML-звіт | артефакт `newman-html-report` (`index.html`) |
+| HTML-звіт онлайн | **https://yozh150991.github.io/ai-api-testing/** — останній прогін з `main` |
+
+**Як влаштовано:**
+- Артефакти й публікація на Pages виконуються навіть тоді, коли assertions падають. Червоний прогін теж отримує звіт, а сам job при цьому лишається червоним.
+- Публікація — окремий job `publish-report` (`actions/deploy-pages`). Він працює тільки для `main` і має права лише `pages: write` та `id-token: write`.
+- Pages у налаштуваннях репозиторію: **Settings → Pages → Source: GitHub Actions**.
+
 ## Структура
 
 ```
+.github/workflows/newman.yml   CI: прогін Newman, артефакти, публікація на Pages
 collections/   Postman-колекції
 results/       машинні результати прогонів (JUnit XML тощо) — не комітяться
 reports/       HTML-звіти — не комітяться
@@ -75,3 +100,5 @@ reports/       HTML-звіти — не комітяться
 ## Відомий стан публічного стенду
 
 Станом на 2026-12-02 публічний сендбокс відповідає `500` на `POST /pet` навіть для валідного тіла. Тому «Create pet» зараз червоний, і прогін переходить одразу до прибирання. Це дефект стенду, а не колекції: на сервері, що працює за специфікацією, колекція проходить усі 22 перевірки.
+
+Поточні падіння і відповідні баги в Jira: `POST /pet` → 500 (SCRUM-19), `DELETE /pet/{id}` для неіснуючого id → 500 (SCRUM-31), `GET /pet/{id}` для неіснуючого id → 500 замість 404 (SCRUM-21).
