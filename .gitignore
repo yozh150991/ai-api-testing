@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Run artifacts (keep the folders, ignore their contents)
+results/*
+!results/.gitkeep
+reports/*
+!reports/.gitkeep
+
+# Local environments may contain secrets
+*.postman_environment.json
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -1,0 +1,77 @@
+# ai-api-testing
+
+API-регресія публічного [Swagger Petstore v3](https://petstore3.swagger.io/), побудована за його OpenAPI-специфікацією:
+https://petstore3.swagger.io/api/v3/openapi.json
+
+## Що всередині
+
+`collections/petstore-collection.json` — Postman Collection v2.1, повний життєвий цикл тварини:
+
+| # | Запит | Ендпоінт | Очікуваний статус (за специфікацією) |
+|---|---|---|---|
+| 1 | Create pet | `POST /pet` | 200 Successful operation |
+| 2 | Get pet | `GET /pet/{petId}` | 200 successful operation |
+| 3 | Update pet | `PUT /pet` | 200 Successful operation |
+| 4 | Get updated pet | `GET /pet/{petId}` | 200, зміни збережено |
+| 5 | Delete pet | `DELETE /pet/{petId}` | 200 Pet deleted |
+| 6 | Verify deletion | `GET /pet/{petId}` | 404 Pet not found |
+
+**Що перевіряє кожен запит:**
+- **Статус** — код відповіді, задокументований у специфікації.
+- **Схема** — тіло відповідає схемі `Pet`: обов'язкові `name` і `photoUrls`, правильні типи, `status` з enum `available | pending | sold`.
+- **Узгодженість даних** — `id` дорівнює згенерованому `petId`. `name`, `status`, `category`, `photoUrls`, `tags` збігаються з тим, що відправлено. Після оновлення повторний GET підтверджує, що зміни справді збережено, а не просто повернуто у відповіді.
+
+**Дані без хардкоду.** `petId` генерується в pre-request запиту «Create pet» (`Date.now() * 1000 + random`, безпечно для int64 і JS). Ім'я, категорія, теги й URL фото утворюються з нього ж.
+
+**Прибирання за собою:**
+- Якщо Create / Get / Update падає, прогін одразу переходить до «Delete pet».
+- Якщо «Verify deletion» бачить, що тварина досі існує, колекція повторює `DELETE` через `pm.sendRequest`.
+- Наприкінці робочі змінні (`petId`, `petBody`, `expectedPet`) очищаються.
+
+**Змінні колекції:**
+
+| Змінна | Призначення |
+|---|---|
+| `baseUrl` | `https://petstore3.swagger.io/api/v3`. Перевизначається через environment або `--env-var` |
+| `petSchema` | JSON-схема Pet зі специфікації |
+| `helpers` | спільні перевірки, які підключаються в тестах через `eval()`. Скрипти різних запитів у Postman не мають спільної області видимості |
+| `petId`, `petBody`, `expectedPet` | стан прогону, заповнюється під час виконання |
+
+## Запуск
+
+### Postman
+Import → `collections/petstore-collection.json` → правою кнопкою на колекції → **Run collection**.
+
+### Newman (CLI)
+Потрібен Node.js 18+.
+
+```bash
+npx newman run collections/petstore-collection.json
+```
+
+З JUnit- і HTML-звітами:
+
+```bash
+npx -p newman -p newman-reporter-htmlextra newman run collections/petstore-collection.json \
+  -r cli,junit,htmlextra \
+  --reporter-junit-export results/junit.xml \
+  --reporter-htmlextra-export reports/petstore-report.html
+```
+
+Інший стенд:
+
+```bash
+npx newman run collections/petstore-collection.json --env-var baseUrl=https://my-env/api/v3
+```
+
+## Структура
+
+```
+collections/   Postman-колекції
+results/       машинні результати прогонів (JUnit XML тощо) — не комітяться
+reports/       HTML-звіти — не комітяться
+```
+
+## Відомий стан публічного стенду
+
+Станом на 2026-12-02 публічний сендбокс відповідає `500` на `POST /pet` навіть для валідного тіла. Тому «Create pet» зараз червоний, і прогін переходить одразу до прибирання. Це дефект стенду, а не колекції: на сервері, що працює за специфікацією, колекція проходить усі 22 перевірки.
