@@ -69,10 +69,55 @@ npx newman run collections/petstore-collection.json --env-var baseUrl=https://my
 Workflow `.github/workflows/newman.yml` — **API regression (Newman)**.
 
 **Коли запускається:**
-- push у `main`, якщо змінилися `collections/**` або сам workflow;
-- вручну: Actions → API regression (Newman) → **Run workflow**.
+
+| Тригер | Перевірка Jira | Регресія |
+|---|---|---|
+| push у `main` (змінилися `collections/**`, `scripts/**` або workflow) | ні | завжди |
+| вручну: Actions → API regression (Newman) → **Run workflow** | ні | завжди |
+| вручну з прапорцем **jira_gate** | так | лише якщо знайдено тікети |
+| розклад: **щопонеділка о 05:00 UTC** (`0 5 * * 1`) | так | лише якщо знайдено тікети |
+
+Jobs: `jira-gate` → `newman` → `publish-report`.
 
 **Що робить:** Node 20, `newman@6` + `newman-reporter-htmlextra`, репортери `cli`, `json`, `htmlextra`.
+
+### Jira gate
+
+Job `jira-gate` запускає `scripts/jira-gate.sh`. Він шукає в Jira (`https://dragonelf150991testing.atlassian.net`) тікети за JQL:
+
+```
+labels = "api-testing" AND status = "Ready For QA" ORDER BY key ASC
+```
+
+Лейбл і статус записано так, як вони є в Jira: лейбл `api-testing`, статус `Ready For QA` з великою «F».
+
+Як працює:
+1. **Секрети.** Якщо немає `JIRA_EMAIL` або `JIRA_API_TOKEN`, gate падає з явною помилкою. Запуск за розкладом не пропускається мовчки.
+2. **Перевірка входу.** `GET /rest/api/3/myself` має повернути 200 з активним `accountId`, а заголовок `X-Seraph-LoginReason` не повинен містити `FAILED` чи `DENIED`. Інакше gate падає. Причина: Jira вміє відповідати анонімно, тобто 200 і 0 тікетів, і без цієї перевірки зламаний токен виглядав би як «тікетів немає».
+3. **Пошук.** `POST /rest/api/3/search/jql`, з пагінацією через `nextPageToken`.
+4. **Результат.** Знайдені тікети з посиланнями потрапляють у **summary запуску**.
+   - Якщо тікети є, регресія виконується.
+   - Якщо тікетів 0, регресія пропускається, а прогін лишається зеленим з поясненням у summary.
+
+Якщо gate упав, регресія не запускається, а workflow стає червоним.
+
+**Секрети репозиторію** (Settings → Secrets and variables → Actions):
+
+| Секрет | Значення |
+|---|---|
+| `JIRA_EMAIL` | email **Atlassian-акаунта**, під яким ви входите в Jira (не email з git) |
+| `JIRA_API_TOKEN` | API-токен цього акаунта, створений через **Create API token** (класичний, без scopes) на https://id.atlassian.com/manage-profile/security/api-tokens |
+
+Встановити з терміналу (потрібен `gh auth login`):
+
+```powershell
+gh secret set JIRA_EMAIL --repo yozh150991/ai-api-testing --body "<email Atlassian-акаунта>"
+gh secret set JIRA_API_TOKEN --repo yozh150991/ai-api-testing
+```
+
+Друга команда попросить вставити токен. Так він не потрапить в історію команд.
+
+Як перевірити: Actions → API regression (Newman) → Run workflow → ✅ **jira_gate** → Run. Знайдені тікети з'являться в summary запуску.
 
 **Де шукати результати:**
 
@@ -86,12 +131,14 @@ Workflow `.github/workflows/newman.yml` — **API regression (Newman)**.
 **Як влаштовано:**
 - Артефакти й публікація на Pages виконуються навіть тоді, коли assertions падають. Червоний прогін теж отримує звіт, а сам job при цьому лишається червоним.
 - Публікація — окремий job `publish-report` (`actions/deploy-pages`). Він працює тільки для `main` і має права лише `pages: write` та `id-token: write`.
+- `publish-report` запускається лише тоді, коли Newman справді відпрацював і створив звіт, хай навіть із впалими assertions. Якщо регресію пропустив gate, якщо gate упав або Newman не встиг стартувати, публікації немає, і на Pages лишається попередній звіт.
 - Pages у налаштуваннях репозиторію: **Settings → Pages → Source: GitHub Actions**.
 
 ## Структура
 
 ```
-.github/workflows/newman.yml   CI: прогін Newman, артефакти, публікація на Pages
+.github/workflows/newman.yml   CI: Jira gate, прогін Newman, артефакти, публікація на Pages
+scripts/jira-gate.sh           перевірка Jira: вхід (/myself) + пошук тікетів (/search/jql)
 collections/   Postman-колекції
 results/       машинні результати прогонів (JUnit XML тощо) — не комітяться
 reports/       HTML-звіти — не комітяться
